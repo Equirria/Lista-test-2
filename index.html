@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="pl" class="h-full bg-slate-50">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lista obecności – Demo (godziny + Urlop/L4 + Admin + CSV)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { theme: { extend: { fontFamily: { sans: ["Inter","system-ui","-apple-system","Segoe UI","Roboto","Ubuntu","Cantarell","Noto Sans","Helvetica Neue","Arial","sans-serif"] } } } };
+  </script>
+</head>
+<body class="h-full">
+  <!-- TŁO -->
+  <div class="fixed inset-0 -z-10">
+    <div class="absolute inset-0 bg-gradient-to-br from-slate-100 via-white to-slate-100"></div>
+    <div class="absolute -top-20 -left-32 h-80 w-80 bg-sky-200/30 blur-3xl rounded-full"></div>
+    <div class="absolute bottom-0 -right-20 h-96 w-96 bg-emerald-200/30 blur-3xl rounded-full"></div>
+  </div>
+
+  <div id="app" class="mx-auto max-w-7xl px-4 py-8"></div>
+
+  <!-- LOGIN -->
+  <template id="tpl-login">
+    <div class="max-w-md mx-auto bg-white/80 backdrop-blur rounded-2xl shadow-xl border border-slate-200 p-8">
+      <h1 class="text-2xl font-semibold tracking-tight text-slate-900">Logowanie</h1>
+      <p class="text-slate-600 mt-1">Zaloguj się, aby przejść do swojej listy obecności.</p>
+      <form id="loginForm" class="mt-6 grid gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Login</label>
+          <input name="login" required class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900" placeholder="np. admin" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Hasło</label>
+          <input type="password" name="password" required class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900" placeholder="••••••••" />
+        </div>
+        <button class="px-3 py-2 rounded-xl text-sm font-medium bg-slate-900 text-white hover:opacity-90 transition active:scale-[.99]">Zaloguj</button>
+        <p class="text-xs text-slate-500">Test: <b>admin/admin</b>, <b>anna/anna</b>, <b>jan/jan</b></p>
+        <p id="loginError" class="hidden text-sm text-rose-600">Nieprawidłowy login lub hasło.</p>
+      </form>
+    </div>
+  </template>
+
+  <!-- APP -->
+  <template id="tpl-app">
+    <div class="space-y-6">
+      <!-- Top bar -->
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="h-10 w-10 rounded-2xl bg-slate-900 text-white grid place-items-center font-bold">LO</div>
+          <div>
+            <h1 class="text-xl font-semibold text-slate-900">Lista obecności</h1>
+            <p class="text-slate-600 text-sm">Witaj, <span id="whoami" class="font-medium"></span>!</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="exportBtn" class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200">Eksport mojego JSON</button>
+          <label class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200 cursor-pointer">Import JSON
+            <input id="importInput" type="file" accept="application/json" class="hidden" />
+          </label>
+          <button id="logoutBtn" class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200">Wyloguj</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Kalendarz + podsumowanie -->
+        <div class="lg:col-span-2 space-y-6">
+          <div class="bg-white/80 backdrop-blur rounded-2xl shadow-xl border border-slate-200 p-6">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2">
+                <button id="prevMonth" class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200">←</button>
+                <h2 id="monthLabel" class="text-lg font-semibold text-slate-900"></h2>
+                <button id="nextMonth" class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200">→</button>
+              </div>
+              <p class="text-sm text-slate-600">Kliknij dzień, aby wpisać godziny lub wybrać Urlop/L4.</p>
+            </div>
+            <div id="calendar" class="mt-6 grid grid-cols-7 gap-2 text-sm select-none"></div>
+          </div>
+
+          <div class="bg-white/80 backdrop-blur rounded-2xl shadow-xl border border-slate-200 p-6">
+            <h3 class="text-base font-semibold text-slate-900">Podsumowanie miesiąca</h3>
+            <div id="summary" class="mt-3 grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm"></div>
+          </div>
+        </div>
+
+        <!-- Panel admina -->
+        <div id="adminPanel" class="hidden lg:block bg-white/80 backdrop-blur rounded-2xl shadow-xl border border-slate-200 p-6">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-semibold text-slate-900">Panel administratora</h3>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">Podgląd wpisów wszystkich pracowników (bieżący miesiąc) i eksport CSV.</p>
+
+          <div class="mt-4 grid gap-3">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs text-slate-600">Pracownik</label>
+                <select id="adminUserFilter" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900">
+                  <option value="__all__">Wszyscy</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-slate-600">Tryb</label>
+                <select id="adminModeFilter" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900">
+                  <option value="all">Wszystkie</option>
+                  <option value="work">Godziny pracy</option>
+                  <option value="urlop">Urlop</option>
+                  <option value="l4">L4</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-600">Szukaj w notatkach</label>
+              <input id="adminSearch" placeholder="np. delegacja" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="adminExportCsv" class="px-3 py-2 rounded-xl text-sm font-medium bg-slate-900 text-white">Eksport CSV</button>
+              <button id="adminRefresh" class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200">Odśwież</button>
+            </div>
+          </div>
+
+          <div class="mt-4 max-h-[420px] overflow-auto">
+            <table class="w-full text-sm">
+              <thead class="sticky top-0 bg-white">
+                <tr class="text-slate-600">
+                  <th class="text-left py-2 pr-2">Data</th>
+                  <th class="text-left py-2 pr-2">Pracownik</th>
+                  <th class="text-left py-2 pr-2">Tryb</th>
+                  <th class="text-left py-2 pr-2">Od</th>
+                  <th class="text-left py-2 pr-2">Do</th>
+                  <th class="text-left py-2 pr-2">Min</th>
+                  <th class="text-left py-2 pr-2">Notatka</th>
+                </tr>
+              </thead>
+              <tbody id="adminTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal dnia -->
+      <dialog id="dayDialog" class="rounded-2xl p-0 w-full max-w-md">
+        <form method="dialog" class="bg-white/80 backdrop-blur rounded-2xl shadow-xl border border-slate-200 p-0">
+          <div class="p-5 border-b border-slate-200">
+            <h4 id="dialogDate" class="text-base font-semibold text-slate-900"></h4>
+            <p class="text-xs text-slate-500">Wpisz godziny (HH:MM) lub wybierz Urlop/L4.</p>
+          </div>
+          <div class="p-5 grid gap-4">
+            <div>
+              <label class="block text-xs text-slate-600">Tryb dnia</label>
+              <select id="modeSelect" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900">
+                <option value="work">Godziny pracy</option>
+                <option value="urlop">Urlop</option>
+                <option value="l4">L4</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-slate-600">Wejście</label>
+                <input id="timeIn" type="time" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-600">Wyjście</label>
+                <input id="timeOut" type="time" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+            </div>
+            <div class="text-xs text-slate-600">Przepracowano: <span id="workedLabel" class="font-medium">0:00</span></div>
+            <textarea id="noteInput" rows="3" placeholder="Notatka (opcjonalnie)" class="rounded-xl border border-slate-300 px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900"></textarea>
+            <p id="timeError" class="hidden text-xs text-rose-600">Godzina wyjścia musi być późniejsza niż wejścia.</p>
+            <div class="flex items-center justify-between">
+              <button id="clearBtn" type="button" class="text-sm text-slate-600">Wyczyść dzień</button>
+              <div class="flex items-center gap-2">
+                <button id="cancelBtn" type="button" class="px-3 py-2 rounded-xl text-sm font-medium bg-white border border-slate-200">Anuluj</button>
+                <button id="saveBtn" type="button" class="px-3 py-2 rounded-xl text-sm font-medium bg-slate-900 text-white">Zapisz</button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- Modal CSV -->
+      <dialog id="csvDialog" class="rounded-2xl p-0 w-full max-w-3xl">
+        <form method="dialog" class="bg-white/95 backdrop-blur rounded-2xl shadow-xl border border-slate-200 p-0">
+          <div class="p-5 border-b border-slate-200 flex items-center justify-between">
+            <h4 class="text-base font-semibold text-slate-900">Eksport CSV</h4>
+            <button id="csvClose" type="button" class="px-3 py-2 rounded-xl text-sm bg-white border border-slate-200">Zamknij</button>
+          </div>
+          <div class="p-5 grid gap-3">
+            <textarea id="csvText" rows="14" class="w-full font-mono text-xs rounded-xl border border-slate-300 p-3"></textarea>
+            <div class="flex items-center gap-2">
+              <button id="csvCopy" type="button" class="px-3 py-2 rounded-xl text-sm bg-slate-900 text-white">Kopiuj do schowka</button>
+              <button id="csvDownload" type="button" class="px-3 py-2 rounded-xl text-sm bg-white border border-slate-200">Pobierz CSV</button>
+            </div>
+          </div>
+        </form>
+      </dialog>
+
+      <p class="text-xs text-slate-500">Wersja demo – dane lokalne (LocalStorage). Do produkcji: backend (np. Supabase).</p>
+    </div>
+  </template>
+
+  <script>
+  (function(){
+    'use strict';
+    // --- Demo użytkownicy ---
+    const USERS = [
+      { login: 'admin', password: 'admin', name: 'Administrator' },
+      { login: 'anna',  password: 'anna',  name: 'Anna Kowalska' },
+      { login: 'jan',   password: 'jan',   name: 'Jan Nowak' }
+    ];
+
+    // --- Daty i czas ---
+    const MONTHS_PL = ['Styczeń','Luty','Marzec','Kwiecień','Maj','Czerwiec','Lipiec','Sierpień','Wrzesień','Październik','Listopad','Grudzień'];
+    const WEEKDAYS_PL = ['Pn','Wt','Śr','Cz','Pt','So','Nd'];
+    const fmtDateISO = (d) => d.toISOString().slice(0,10);
+    const pad = (n) => n.toString().padStart(2,'0');
+    const toDecimalHours = (mins) => Math.round((mins/60)*10)/10; // jedno miejsce po przecinku
+
+    function firstDayOfMonth(date){ return new Date(date.getFullYear(), date.getMonth(), 1); }
+    function lastDayOfMonth(date){ return new Date(date.getFullYear(), date.getMonth()+1, 0); }
+    function getCalendarGrid(year, month){
+      const first = new Date(year, month, 1); const last = new Date(year, month+1, 0);
+      const startOffset = (first.getDay()+6)%7; // 0=Mon .. 6=Sun
+      const cells = [];
+      for(let i=0;i<startOffset;i++) cells.push(null);
+      for(let d=1; d<=last.getDate(); d++) cells.push(new Date(year, month, d));
+      while(cells.length % 7 !== 0) cells.push(null);
+      return cells;
+    }
+
+    function parseTimeToMinutes(hhmm){ if(!hhmm||!/^[0-9]{2}:[0-9]{2}$/.test(hhmm)) return null; const [h,m]=hhmm.split(':').map(Number); if(h>23||m>59) return null; return h*60+m; }
+    function minutesBetween(a,b){ const x=parseTimeToMinutes(a), y=parseTimeToMinutes(b); if(x==null||y==null) return null; if(y<=x) return -1; return y-x; }
+    function humanHours(mins){ mins=Math.max(0,mins|0); const h=Math.floor(mins/60); const m=mins%60; return `${h}:${pad(m)}`; }
+
+    // --- Storage ---
+    function storageKey(u){ return `attendance_v5_${u}`; }
+    function loadData(u){ try{ return JSON.parse(localStorage.getItem(storageKey(u)))||{} } catch{ return {} } }
+    function saveData(u,d){ localStorage.setItem(storageKey(u), JSON.stringify(d)); }
+    function setEntry(u, dateISO, payload){ const data=loadData(u); data[dateISO]=payload; saveData(u,data); }
+    function clearEntry(u, dateISO){ const data=loadData(u); delete data[dateISO]; saveData(u,data); }
+
+    // --- Admin utils ---
+    const allUsers = () => USERS.map(u=>({login:u.login, name:u.name}));
+    function getMonthEntriesForUser(login, Y, M){
+      const data = loadData(login); const out=[]; const first=new Date(Y,M,1); const last=lastDayOfMonth(first);
+      for(let d=first.getDate(); d<=last.getDate(); d++){
+        const iso = fmtDateISO(new Date(Y,M,d)); const e=data[iso]; if(!e) continue; out.push({dateISO:iso,user:login,...e});
+      }
+      return out;
+    }
+    const getMonthEntriesForAll = (Y,M) => allUsers().flatMap(u=> getMonthEntriesForUser(u.login,Y,M).map(e=>({...e,userName:u.name})));
+    function filterEntries(entries, {user='__all__',mode='all',q=''}){
+      const needle=q.trim().toLowerCase();
+      return entries.filter(e=>{
+        if(user!=='__all__' && e.user!==user) return false;
+        if(mode!=='all' && e.kind!==mode) return false;
+        if(needle && !(e.note||'').toLowerCase().includes(needle)) return false;
+        return true;
+      });
+    }
+
+    function toCSV(entries){
+      const header=['date','weekday','user_login','user_name','mode','time_in','time_out','minutes','hours','note'];
+      const lines=[header.join(',')]; let total=0;
+      entries.forEach(e=>{
+        const weekday=new Date(e.dateISO).toLocaleDateString('pl-PL',{weekday:'short'});
+        const hrs=e.kind==='work'&&e.minutes>0?humanHours(e.minutes):''; if(e.kind==='work'&&e.minutes>0) total+=e.minutes;
+        const row=[e.dateISO,weekday,e.user,quoteCSV(e.userName||''),e.kind,e.timeIn||'',e.timeOut||'',e.kind==='work'?(e.minutes||0):0,hrs,quoteCSV(e.note||'')];
+        lines.push(row.join(','));
+      });
+      lines.push(['TOTAL','','','','','','',total,humanHours(total),''].join(','));
+      return lines.join('\n');
+    }
+    function quoteCSV(s){ const needs=/[",\n]/.test(s); return needs?'"'+s.replace(/"/g,'""')+'"':s; }
+
+    // --- State ---
+    const State={ user:null, current:new Date(), selectedDateISO:null, adminFilters:{user:'__all__',mode:'all',q:''} };
+
+    const qs=(s)=>document.querySelector(s); const app=qs('#app');
+
+    // --- Login ---
+    function renderLogin(){
+      app.innerHTML = qs('#tpl-login').innerHTML;
+      const form=qs('#loginForm'), err=qs('#loginError');
+      form.addEventListener('submit', e=>{
+        e.preventDefault(); const fd=new FormData(form); const login=String(fd.get('login')||'').trim(); const pass=String(fd.get('password')||'');
+        const u=USERS.find(x=>x.login===login && x.password===pass);
+        if(!u){ err.classList.remove('hidden'); return; }
+        err.classList.add('hidden'); State.user={login:u.login,name:u.name}; localStorage.setItem('auth_demo_user', JSON.stringify(State.user));
+        renderApp();
+      });
+    }
+
+    // --- App ---
+    function renderApp(){
+      app.innerHTML = qs('#tpl-app').innerHTML;
+      qs('#whoami').textContent = State.user.name || State.user.login;
+
+      qs('#logoutBtn').onclick=()=>{ localStorage.removeItem('auth_demo_user'); State.user=null; renderLogin(); };
+      qs('#exportBtn').onclick=()=>{ const data=loadData(State.user.login); const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=`lista_${State.user.login}.json`; a.click(); URL.revokeObjectURL(url); };
+      qs('#importInput').onchange=(ev)=>{ const f=ev.target.files?.[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ try{ const d=JSON.parse(r.result); saveData(State.user.login,d); buildCalendar(); updateSummary(); if(isAdmin()) buildAdminPanel(); }catch{ alert('Nieprawidłowy JSON'); } }; r.readAsText(f); };
+
+      qs('#prevMonth').onclick=()=>{ State.current=new Date(State.current.getFullYear(),State.current.getMonth()-1,1); buildCalendar(); updateSummary(); if(isAdmin()) buildAdminPanel(); };
+      qs('#nextMonth').onclick=()=>{ State.current=new Date(State.current.getFullYear(),State.current.getMonth()+1,1); buildCalendar(); updateSummary(); if(isAdmin()) buildAdminPanel(); };
+
+      buildCalendar(); updateSummary(); if(isAdmin()){ initAdminPanel(); seedDemoIfEmpty(); }
+    }
+
+    const isAdmin=()=>State.user?.login==='admin';
+
+    // --- Calendar ---
+    function buildCalendar(){
+      const y=State.current.getFullYear(), m=State.current.getMonth();
+      qs('#monthLabel').textContent = `${MONTHS_PL[m]} ${y}`;
+      const cal=qs('#calendar'); cal.innerHTML='';
+      WEEKDAYS_PL.forEach(d=>{ const h=document.createElement('div'); h.className='text-slate-500 font-medium text-center'; h.textContent=d; cal.appendChild(h); });
+      const grid=getCalendarGrid(y,m); const data=loadData(State.user.login);
+      grid.forEach(dt=>{
+        const cell=document.createElement('button'); cell.className='aspect-square rounded-xl border border-slate-200 bg-white p-2 text-left hover:shadow-sm';
+        if(!dt){ cell.disabled=true; cell.classList.add('bg-slate-50'); cal.appendChild(cell); return; }
+        const iso=fmtDateISO(dt); const entry=data[iso];
+        const day=document.createElement('div'); day.className='text-xs font-semibold text-slate-500'; day.textContent=dt.getDate();
+        const info=document.createElement('div'); info.className='mt-1 text-[11px] text-slate-700 font-medium';
+        if(entry){
+          if(entry.kind==='work' && entry.minutes>0){ info.textContent = `${toDecimalHours(entry.minutes)}h`; }
+          else if(entry.kind==='urlop'){ info.innerHTML = '<span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium border bg-amber-50 text-amber-700 border-amber-200">Urlop</span>'; }
+          else if(entry.kind==='l4'){ info.innerHTML = '<span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium border bg-sky-50 text-sky-700 border-sky-200">L4</span>'; }
+        }
+        const note=document.createElement('div'); note.className='mt-1 text-[11px] text-slate-500'; if(entry?.note) note.textContent=entry.note;
+        cell.appendChild(day); if(info.textContent||info.innerHTML) cell.appendChild(info); if(note.textContent) cell.appendChild(note);
+        cell.onclick=()=>openDayDialog(iso, entry||{});
+        cal.appendChild(cell);
+      });
+    }
+
+    function updateSummary(){
+      const y=State.current.getFullYear(), m=State.current.getMonth();
+      const first=new Date(y,m,1), last=lastDayOfMonth(first), data=loadData(State.user.login);
+      let total=0, daysWork=0, u=0, s=0;
+      for(let d=first.getDate(); d<=last.getDate(); d++){
+        const e=data[fmtDateISO(new Date(y,m,d))]; if(!e) continue;
+        if(e.kind==='work'&&e.minutes>0){ total+=e.minutes; daysWork++; } else if(e.kind==='urlop'){ u++; } else if(e.kind==='l4'){ s++; }
+      }
+      const box=qs('#summary'); box.innerHTML='';
+      box.appendChild(sumCard('Łącznie godzin', humanHours(total)));
+      box.appendChild(sumCard('Średnio / dzień pracy', daysWork? humanHours(Math.round(total/daysWork)):'0:00'));
+      box.appendChild(sumCard('Dni pracy', String(daysWork)));
+      box.appendChild(sumCard('Urlop', String(u)));
+      box.appendChild(sumCard('L4', String(s)));
+    }
+    function sumCard(label,val){ const w=document.createElement('div'); w.className='bg-white/80 rounded-2xl shadow-xl border border-slate-200 p-4 flex items-center justify-between'; const l=document.createElement('div'); l.className='text-slate-600'; l.textContent=label; const r=document.createElement('div'); r.innerHTML=`<span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium border bg-slate-50 text-slate-700 border-slate-200">${val}</span>`; w.appendChild(l); w.appendChild(r); return w; }
+
+    // --- Modal dnia ---
+    function openDayDialog(dateISO, existing){
+      State.selectedDateISO=dateISO; const dlg=qs('#dayDialog');
+      qs('#dialogDate').textContent=new Date(dateISO).toLocaleDateString('pl-PL',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
+      const noteEl=qs('#noteInput'), inEl=qs('#timeIn'), outEl=qs('#timeOut'), workedEl=qs('#workedLabel'), err=qs('#timeError'), modeEl=qs('#modeSelect');
+      const kind=existing.kind||'work'; modeEl.value=kind;
+      inEl.value=existing.timeIn || (kind==='work'?'09:00':'');
+      outEl.value=existing.timeOut|| (kind==='work'?'17:00':'');
+      noteEl.value=existing.note||''; err.classList.add('hidden');
+      const sync=()=>{ const isWork=modeEl.value==='work'; inEl.disabled=!isWork; outEl.disabled=!isWork; if(isWork){ if(!inEl.value) inEl.value='09:00'; if(!outEl.value) outEl.value='17:00'; const m=minutesBetween(inEl.value,outEl.value); if(m===-1){ err.classList.remove('hidden'); workedEl.textContent='0:00'; return; } err.classList.add('hidden'); workedEl.textContent=m!=null?humanHours(m):'0:00'; } else { workedEl.textContent='—'; err.classList.add('hidden'); } };
+      modeEl.onchange=sync; inEl.oninput=sync; outEl.oninput=sync; sync(); dlg.showModal();
+      qs('#cancelBtn').onclick=()=>dlg.close();
+      qs('#clearBtn').onclick=()=>{ clearEntry(State.user.login, State.selectedDateISO); dlg.close(); buildCalendar(); updateSummary(); if(isAdmin()) buildAdminPanel(); };
+      qs('#saveBtn').onclick=()=>{ const mode=modeEl.value; const note=noteEl.value.trim(); if(mode==='work'){ const ti=inEl.value, to=outEl.value; const m=minutesBetween(ti,to); if(m===-1||m===null){ err.classList.remove('hidden'); return; } setEntry(State.user.login, State.selectedDateISO,{kind:'work',timeIn:ti,timeOut:to,minutes:m,note,ts:Date.now()}); } else if(mode==='urlop'){ setEntry(State.user.login, State.selectedDateISO,{kind:'urlop',minutes:0,note,ts:Date.now()}); } else { setEntry(State.user.login, State.selectedDateISO,{kind:'l4',minutes:0,note,ts:Date.now()}); } dlg.close(); buildCalendar(); updateSummary(); if(isAdmin()) buildAdminPanel(); };
+    }
+
+    // --- Admin panel ---
+    function initAdminPanel(){
+      qs('#adminPanel').classList.remove('hidden');
+      const selUser=qs('#adminUserFilter'), selMode=qs('#adminModeFilter'), inpQ=qs('#adminSearch');
+      selUser.innerHTML='<option value="__all__">Wszyscy</option>'+allUsers().map(u=>`<option value="${u.login}">${u.name}</option>`).join('');
+      selUser.value=State.adminFilters.user; selMode.value=State.adminFilters.mode; inpQ.value=State.adminFilters.q;
+      selUser.onchange=()=>{ State.adminFilters.user=selUser.value; buildAdminPanel(); };
+      selMode.onchange=()=>{ State.adminFilters.mode=selMode.value; buildAdminPanel(); };
+      inpQ.oninput=()=>{ State.adminFilters.q=inpQ.value; buildAdminPanel(); };
+      qs('#adminRefresh').onclick=()=>buildAdminPanel();
+      qs('#adminExportCsv').onclick=openCsvModal;
+      buildAdminPanel();
+    }
+
+    function buildAdminPanel(){
+      const y=State.current.getFullYear(), m=State.current.getMonth(); const all=getMonthEntriesForAll(y,m); const filtered=filterEntries(all,State.adminFilters);
+      const tbody=qs('#adminTable'); tbody.innerHTML='';
+      filtered.sort((a,b)=> a.dateISO.localeCompare(b.dateISO) || (a.userName||'').localeCompare(b.userName||''));
+      if(filtered.length===0){ const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=7; td.className='py-6 text-center text-slate-500'; td.textContent='Brak wpisów dla wybranych filtrów.'; tr.appendChild(td); tbody.appendChild(tr); return; }
+      for(const e of filtered){ const tr=document.createElement('tr'); tr.className='border-b border-slate-100'; const tds=[e.dateISO,e.userName||e.user,e.kind,e.timeIn||'',e.timeOut||'',e.kind==='work'?(e.minutes||0):'',e.note||'']; tds.forEach(t=>{ const td=document.createElement('td'); td.className='py-2 pr-2 align-top text-slate-700'; td.textContent=String(t); tr.appendChild(td); }); tbody.appendChild(tr); }
+    }
+
+    // --- CSV modal/export ---
+    function openCsvModal(){
+      const y=State.current.getFullYear(), m=State.current.getMonth(); const all=getMonthEntriesForAll(y,m); const filtered=filterEntries(all,State.adminFilters); const csv=toCSV(filtered);
+      const dlg=qs('#csvDialog'); const ta=qs('#csvText'); ta.value=csv; dlg.showModal();
+      qs('#csvClose').onclick=()=>dlg.close();
+      qs('#csvCopy').onclick=async()=>{ try{ await navigator.clipboard.writeText(ta.value); alert('Skopiowano CSV do schowka'); }catch{ ta.select(); document.execCommand('copy'); alert('Skopiowano CSV (fallback)'); } };
+      qs('#csvDownload').onclick=()=>{ try{ const blob=new Blob([ta.value],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=`lista-obecnosci_${y}-${pad(m+1)}.csv`; document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(()=>URL.revokeObjectURL(url),500); } catch(e){ const dataUrl='data:text/csv;charset=utf-8,'+encodeURIComponent(ta.value); window.open(dataUrl,'_blank'); } };
+    }
+
+    // --- Seed demo (dla admina, raz na miesiąc) ---
+    function seedDemoIfEmpty(){
+      const y=State.current.getFullYear(), m=State.current.getMonth();
+      const key=`demo_seed_${y}${pad(m+1)}`; if(localStorage.getItem(key)) return;
+      const any = getMonthEntriesForAll(y,m).length>0; if(any){ localStorage.setItem(key,'1'); return; }
+      // Anna: kilka dni pracy, Jan: urlop + praca
+      setEntry('anna', fmtDateISO(new Date(y,m,1)), {kind:'work', timeIn:'09:00', timeOut:'17:00', minutes:480, note:'biuro'});
+      setEntry('anna', fmtDateISO(new Date(y,m,2)), {kind:'work', timeIn:'09:30', timeOut:'17:00', minutes:450, note:'projekt X'});
+      setEntry('jan',  fmtDateISO(new Date(y,m,1)), {kind:'urlop', minutes:0, note:'wakacje'});
+      setEntry('jan',  fmtDateISO(new Date(y,m,3)), {kind:'work', timeIn:'08:00', timeOut:'16:00', minutes:480, note:'magazyn'});
+      localStorage.setItem(key,'1'); buildAdminPanel();
+    }
+
+    // --- Testy szybkie (konsola) ---
+    function runTests(){
+      const results=[]; const ok=(n,c)=>{ results.push({n,pass:!!c}); console[c?'log':'error'](c?'✅':'❌', n); };
+      ok('toDecimalHours(510)=8.5', toDecimalHours(510)===8.5);
+      ok('minutesBetween 09:00-17:00 = 480', minutesBetween('09:00','17:00')===480);
+      ok('CSV header has weekday', toCSV([]).startsWith('date,weekday,'));
+      window.__attendance_tests__=results; console.log('Testy:',results);
+    }
+
+    // --- Init ---
+    (function init(){ try{ runTests(); }catch(e){ console.warn(e); } const saved=localStorage.getItem('auth_demo_user'); if(saved){ try{ State.user=JSON.parse(saved); }catch{} } if(State.user){ renderApp(); } else { renderLogin(); } })();
+  })();
+  </script>
+</body>
+</html>
